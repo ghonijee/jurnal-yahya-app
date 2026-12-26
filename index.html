@@ -82,12 +82,15 @@ function initAuth(){
     scope: 'https://www.googleapis.com/auth/spreadsheets',
     callback: resp => {
       if (resp.access_token){ token = resp.access_token; login.classList.add('hidden'); mulai(); }
-      else document.getElementById('loginErr').textContent = 'Login gagal: ' + (resp.error_description || resp.error || '?');
+      else {
+        token = null;
+        document.getElementById('loginErr').textContent =
+          'Login gagal [' + (resp.error || '?') + '] ' + (resp.error_description || '');
+      }
     }
   });
-  tokenClient.requestAccessToken({prompt: ''}); // senyap bila ada sesi Google tersimpan
 }
-function masuk(){ document.getElementById('loginErr').textContent = ''; tokenClient.requestAccessToken({prompt: ''}); }
+function masuk(){ document.getElementById('loginErr').textContent = ''; tokenClient.requestAccessToken({}); }
 
 const API = 'https://sheets.googleapis.com/v4/spreadsheets/' + SPREADSHEET_ID;
 async function api(path, opts = {}){
