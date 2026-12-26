@@ -6,15 +6,269 @@
   <title>Jurnal Yahya</title>
   <link rel="manifest" href="manifest.json">
   <meta name="theme-color" content="#22a06b">
+  <script src="https://accounts.google.com/gsi/client" defer onload="window.boot&&boot()"></script>
   <style>
-    html,body{margin:0;height:100%;background:#f6f7fb;overflow:hidden}
-    iframe{position:fixed;inset:0;width:100%;height:100%;border:0}
+    body{font-family:-apple-system,system-ui,sans-serif;margin:0;padding:14px;background:#f6f7fb}
+    .wrap{max-width:420px;margin:0 auto}
+    .top{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}
+    .top h2{margin:0;font-size:19px}
+    .top small{display:block;font-size:12px;color:#888;font-weight:400}
+    .burger{border:0;background:#fff;width:42px;height:42px;border-radius:12px;font-size:20px;box-shadow:0 1px 4px #0001;cursor:pointer}
+    .f-label{font-size:12px;color:#777;margin:14px 2px 6px;text-transform:uppercase;letter-spacing:.5px}
+    .chips{display:flex;gap:8px}
+    .chip{flex:1;padding:12px 4px;border-radius:12px;border:2px solid #dfe3ee;background:#fff;font-size:15px;color:#444;cursor:pointer;text-align:center}
+    .chip small{display:block;font-size:20px;margin-bottom:2px}
+    .chip.on{border-color:#4f7cff;background:#eef2ff;color:#2b56d9;font-weight:600}
+    .waktu{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;background:#fff;border:2px solid #dfe3ee;border-radius:12px;padding:12px;font-size:15px;color:#444;box-sizing:border-box;cursor:pointer}
+    input,textarea{width:100%;padding:12px;font-size:16px;box-sizing:border-box;border:2px solid #dfe3ee;border-radius:12px;background:#fff;font-family:inherit}
+    .simpan{margin-top:18px;width:100%;padding:16px;font-size:17px;font-weight:700;background:#22a06b;color:#fff;border:0;border-radius:14px;cursor:pointer}
+    #toast{margin-top:12px;background:#e7f7ef;color:#177a50;border-radius:12px;padding:12px 14px;font-size:14px;text-align:center;min-height:20px;opacity:0;transition:opacity .2s}
+    #toast.show{opacity:1}
+    #toast.err{background:#fdeaea;color:#b3261e}
+    .menu{position:fixed;inset:0;background:#0006;display:none;align-items:flex-end;z-index:5}
+    .menu.open{display:flex}
+    .sheet{background:#fff;width:100%;max-width:420px;margin:0 auto;border-radius:18px 18px 0 0;padding:10px;box-sizing:border-box}
+    .sheet button{display:block;width:100%;text-align:left;border:0;background:none;padding:14px 12px;font-size:16px;border-radius:10px;cursor:pointer}
+    .card{background:#fff;padding:14px;border-radius:12px}
+    .row{display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid #eee}
+    .hidden{display:none}
+    #login{position:fixed;inset:0;background:#f6f7fb;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;z-index:10}
+    #login button{padding:14px 28px;font-size:16px;font-weight:600;background:#1a73e8;color:#fff;border:0;border-radius:12px;cursor:pointer}
   </style>
 </head>
 <body>
-<iframe src="https://script.google.com/macros/s/AKfycbxgtYn4wa2XSKqUcwVuU2GijD_kFRNJ2YkBXekWXOFSRARjt8Q3AZA9stn8Qse4qrDs/exec" allow="clipboard-write"></iframe>
+
+<div id="login" class="hidden">
+  <div style="font-size:52px">🍚</div>
+  <div style="font-size:18px;font-weight:700">Jurnal Yahya</div>
+  <div style="color:#777;font-size:14px;text-align:center;max-width:280px">Masuk dengan akun Google yang punya akses ke spreadsheet jurnal.</div>
+  <button onclick="masuk()">Masuk dengan Google</button>
+  <div id="loginErr" style="color:#b3261e;font-size:13px"></div>
+</div>
+
+<div class="wrap">
+  <div class="top">
+    <h2 id="judul"></h2>
+    <button class="burger" onclick="bukaMenu()">≡</button>
+  </div>
+  <div id="isi"></div>
+  <div id="toast"></div>
+</div>
+
+<div class="menu" id="menu" onclick="if(event.target===this)this.classList.remove('open')">
+  <div class="sheet" id="menuIsi"></div>
+</div>
+
 <script>
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+// ===== KONFIGURASI — isi 2 nilai ini =====
+const CLIENT_ID = '60265580624-a9stgo2lrpueenl60ec1sets23df8n91.apps.googleusercontent.com';
+const SPREADSHEET_ID = '1OJjVj49mGw500inrn5r5dWKLzd1s5q24dCVUZa4P_-8';
+// =========================================
+
+const SHEETS = {
+  Makan:   ['Timestamp','Anak','Jenis','Porsi','Catatan'],
+  Minum:   ['Timestamp','Anak','Jenis','Jumlah','Satuan','Catatan'],
+  Pipis:   ['Timestamp','Anak','Volume','Warna','Catatan'],
+  Pup:     ['Timestamp','Anak','Konsistensi','Warna','Volume','Catatan'],
+  Kondisi: ['Timestamp','Anak','Gejala','Obat','Catatan']
+};
+
+// ===== OAuth + Sheets API =====
+let token = null, tokenClient = null;
+
+function initAuth(){
+  tokenClient = google.accounts.oauth2.initTokenClient({
+    client_id: CLIENT_ID,
+    scope: 'https://www.googleapis.com/auth/spreadsheets',
+    callback: resp => {
+      if (resp.access_token){ token = resp.access_token; login.classList.add('hidden'); mulai(); }
+      else document.getElementById('loginErr').textContent = 'Login gagal: ' + (resp.error_description || resp.error || '?');
+    }
+  });
+  tokenClient.requestAccessToken({prompt: ''}); // senyap bila ada sesi Google tersimpan
+}
+function masuk(){ document.getElementById('loginErr').textContent = ''; tokenClient.requestAccessToken({prompt: ''}); }
+
+const API = 'https://sheets.googleapis.com/v4/spreadsheets/' + SPREADSHEET_ID;
+async function api(path, opts = {}){
+  const r = await fetch(API + path, {...opts,
+    headers: {Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', ...opts.headers}});
+  if (r.status === 401){ token = null; login.classList.remove('hidden'); throw new Error('Sesi habis, silakan masuk lagi'); }
+  if (!r.ok) throw new Error('Sheets API ' + r.status + ': ' + (await r.text()).slice(0, 200));
+  return r.json();
+}
+
+async function simpanData(kategori, data){
+  const waktu = data.waktu ? new Date(data.waktu) : new Date();
+  const p2 = n => String(n).padStart(2, '0');
+  const ts = `${waktu.getFullYear()}-${p2(waktu.getMonth()+1)}-${p2(waktu.getDate())} ${p2(waktu.getHours())}:${p2(waktu.getMinutes())}:${p2(waktu.getSeconds())}`;
+  const baris = SHEETS[kategori].map(k => k === 'Timestamp' ? ts : (data[k] || ''));
+  const url = `/values/${encodeURIComponent(kategori)}!A1:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`;
+  try {
+    await api(url, {method: 'POST', body: JSON.stringify({values: [baris]})});
+  } catch (e) {
+    if (!String(e).includes('Unable to parse range')) throw e; // sheet belum ada → buat
+    await api(':batchUpdate', {method: 'POST', body: JSON.stringify({requests: [{addSheet: {properties: {title: kategori}}}]})});
+    await api(url, {method: 'POST', body: JSON.stringify({values: [SHEETS[kategori], baris]})});
+  }
+  return ringkasanHariIni();
+}
+
+async function ringkasanHariIni(){
+  const ranges = Object.keys(SHEETS).map(n => 'ranges=' + encodeURIComponent(n + '!A2:F')).join('&');
+  const r = await api(`/values:batchGet?${ranges}&dateTimeRenderOption=SERIAL_NUMBER`);
+  // Serial Sheets = hari sejak 1899-12-30, wall-clock zona sheet → getter UTC = jam sesuai sheet
+  const dariSerial = s => new Date(Date.UTC(1899, 11, 30) + s * 86400000);
+  const p2 = n => String(n).padStart(2, '0');
+  const hariIni = new Date(); // bandingkan tanggal wall-clock dengan tanggal HP
+  const hasil = {};
+  Object.keys(SHEETS).forEach((nama, i) => {
+    const valid = (r.valueRanges[i].values || [])
+      .map(row => ({t: dariSerial(parseFloat(row[0])), row}))
+      .filter(x => !isNaN(x.t) && x.t.getUTCFullYear() === hariIni.getFullYear()
+                && x.t.getUTCMonth() === hariIni.getMonth()
+                && x.t.getUTCDate() === hariIni.getDate());
+    const last = valid.length ? valid[valid.length - 1] : null;
+    hasil[nama] = {jumlah: valid.length, terakhir: last ? p2(last.t.getUTCHours()) + ':' + p2(last.t.getUTCMinutes()) : '-'};
+    if (nama === 'Minum')
+      hasil[nama].totalMl = valid.filter(x => x.row[4] === 'Mili').reduce((s, x) => s + (parseFloat(x.row[3]) || 0), 0);
+    if (nama === 'Kondisi' && last) hasil[nama].gejala = last.row[2] || '-';
+  });
+  return hasil;
+}
+
+// ===== UI (sama seperti versi GAS) =====
+const ANAK = 'Yahya';
+// [nama field, tipe, opsi, default] — opsi "icon|label" untuk chip ber-icon
+const FIELDS = {
+  Makan: [
+    ['Jenis','select',['Utama','Snack'],'Utama'],
+    ['Porsi','select',['🤏|Sedikit','🍽️|Normal','🍛|Banyak'],'Normal'],
+    ['Catatan','textarea']],
+  Minum: [
+    ['Jenis','select',['Air putih','Vitamin','Susu','Jus','Lainnya'],'Air putih'],
+    ['Jumlah','text'],
+    ['Satuan','select',['Mili','Botol','Gelas']],
+    ['Catatan','textarea']],
+  Pipis: [
+    ['Volume','select',['Sedikit','Normal','Banyak'],'Normal'],
+    ['Warna','select',['Jernih','Kuning pucat','Kuning muda','Kuning','Kuning tua','Oranye/amber','Coklat (seperti teh)','Merah/pink'],'Jernih'],
+    ['Catatan','textarea']],
+  Pup: [
+    ['Konsistensi','select',['Cair','Lembek','Normal (seperti pasta)','Keras/berbutir'],'Normal (seperti pasta)'],
+    ['Warna','select',['Kuning','Coklat','Hijau','Hitam','Merah','Putih/pucat']],
+    ['Volume','select',['Dikit','Sedang','Banyak'],'Sedang'],
+    ['Catatan','textarea']],
+  Kondisi: [
+    ['Gejala','text'],
+    ['Obat','text'],
+    ['Catatan','textarea']]
+};
+const ICON = {Makan:'🍚',Minum:'🥛',Pipis:'💧',Pup:'💩',Kondisi:'🌡️'};
+let aktif = 'Makan', waktuVal = null, counts = {};
+
+function hhmm(d){ return d.toTimeString().slice(0,5); }
+function jamEntry(){ return hhmm(waktuVal ? new Date(waktuVal) : new Date()); }
+
+function renderHeader(){
+  const c = counts[aktif];
+  judul.innerHTML = `${ICON[aktif]} ${aktif}<small>${ANAK} · hari ini ${c ? c.jumlah+'x' : '…'} tercatat</small>`;
+}
+
+function chipGroup(nama, opts, def){
+  return `<div class="chips" data-nama="${nama}">` + opts.map(o => {
+    const [ic, lab] = o.includes('|') ? o.split('|') : ['', o];
+    return `<button type="button" class="chip${lab===def?' on':''}" data-v="${lab}" onclick="pilihChip(this)">${ic?`<small>${ic}</small>`:''}${lab}</button>`;
+  }).join('') + '</div>';
+}
+
+function pilihChip(el){
+  el.parentElement.querySelectorAll('.chip').forEach(c => c.classList.remove('on'));
+  el.classList.add('on');
+}
+
+function renderForm(){
+  renderHeader();
+  waktuVal = null;
+  let h = `<div class="f-label">Waktu</div>
+    <button type="button" class="waktu" onclick="document.getElementById('wpick').classList.toggle('hidden')">⏱ <span id="wtxt">Sekarang · ${hhmm(new Date())}</span></button>
+    <input type="datetime-local" id="wpick" class="hidden" style="margin-top:8px"
+      onchange="waktuVal=this.value;document.getElementById('wtxt').textContent=jamEntry()">`;
+  FIELDS[aktif].forEach(([n,t,opt,def]) => {
+    h += `<div class="f-label">${n}</div>`;
+    if (t==='select') h += chipGroup(n, opt, def);
+    else if (t==='textarea') h += `<textarea name="${n}" rows="2" placeholder="opsional…"></textarea>`;
+    else h += `<input type="text" name="${n}">`;
+  });
+  h += `<button class="simpan" onclick="kirim()">SIMPAN</button>`;
+  isi.innerHTML = h;
+}
+
+async function kirim(){
+  const data = {Anak: ANAK};
+  isi.querySelectorAll('[data-nama]').forEach(g => data[g.dataset.nama] = g.querySelector('.on')?.dataset.v || '');
+  isi.querySelectorAll('[name]').forEach(el => data[el.name] = el.value);
+  if (waktuVal) data.waktu = waktuVal;
+  const jam = jamEntry();
+  toast('Menyimpan…');
+  try {
+    counts = await simpanData(aktif, data);
+    renderForm();
+    toast(`✅ ${jam} · ${ICON[aktif]} ${aktif} tercatat`);
+  } catch (e) { toast('❌ ' + e.message, true); }
+}
+
+let toastTimer;
+function toast(teks, err){
+  const t = document.getElementById('toast');
+  t.textContent = teks;
+  t.classList.toggle('err', !!err);
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 2500);
+}
+
+function bukaMenu(){
+  menuIsi.innerHTML = Object.keys(FIELDS).filter(k => k !== aktif)
+    .map(k => `<button onclick="bukaForm('${k}')">${ICON[k]} ${k}</button>`).join('')
+    + `<button onclick="bukaDashboard()">📊 Hari Ini</button>`
+    + `<button onclick="menu.classList.remove('open')" style="color:#999">Tutup</button>`;
+  menu.classList.add('open');
+}
+function bukaForm(k){ menu.classList.remove('open'); aktif = k; renderForm(); }
+
+async function bukaDashboard(){
+  menu.classList.remove('open');
+  judul.textContent = '📊 Hari Ini';
+  isi.innerHTML = '<div class="card">Memuat…</div>';
+  try {
+    const r = await ringkasanHariIni();
+    counts = r;
+    const baris = (ic,label,val,jam) =>
+      `<div class="row"><span>${ic} ${label}</span><span><b>${val}</b> · terakhir ${jam}</span></div>`;
+    isi.innerHTML = `<div class="card">
+      ${baris('🍚','Makan', r.Makan.jumlah+'x', r.Makan.terakhir)}
+      ${baris('🥛','Minum', r.Minum.jumlah+'x'+(r.Minum.totalMl?` (${r.Minum.totalMl} ml)`:''), r.Minum.terakhir)}
+      ${baris('💧','Pipis', r.Pipis.jumlah+'x', r.Pipis.terakhir)}
+      ${baris('💩','Pup', r.Pup.jumlah+'x', r.Pup.terakhir)}
+      ${baris('🌡️','Kondisi', r.Kondisi.gejala||'-', r.Kondisi.terakhir)}
+    </div>`;
+  } catch (e) { isi.innerHTML = ''; toast('❌ ' + e.message, true); }
+}
+
+function mulai(){
+  renderForm();
+  ringkasanHariIni().then(r => { counts = r; renderHeader(); }).catch(e => toast('❌ ' + e.message, true));
+}
+
+function boot(){
+  if (CLIENT_ID.includes('ISI_') || SPREADSHEET_ID.includes('ISI_')) {
+    document.getElementById('loginErr').textContent = 'Konfigurasi belum lengkap (CLIENT_ID / SPREADSHEET_ID).';
+    login.classList.remove('hidden');
+    return;
+  }
+  initAuth();
+}
 </script>
 </body>
 </html>
