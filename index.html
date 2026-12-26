@@ -43,6 +43,7 @@
   <div style="font-size:18px;font-weight:700">Jurnal Yahya</div>
   <div style="color:#777;font-size:14px;text-align:center;max-width:280px">Masuk dengan akun Google yang punya akses ke spreadsheet jurnal.</div>
   <button onclick="masuk()">Masuk dengan Google</button>
+  <button onclick="masukRedirect()" style="background:none;color:#666;font-weight:400;font-size:14px;text-decoration:underline">atau masuk lewat halaman Google (tanpa popup)</button>
   <div id="loginErr" style="color:#b3261e;font-size:13px"></div>
 </div>
 
@@ -91,6 +92,33 @@ function initAuth(){
   });
 }
 function masuk(){ document.getElementById('loginErr').textContent = ''; tokenClient.requestAccessToken({}); }
+
+// Jalur alternatif: redirect top-level (kebal masalah popup/cookie)
+const REDIRECT_URI = location.origin + location.pathname;
+function masukRedirect(){
+  const scope = 'https://www.googleapis.com/auth/spreadsheets';
+  location.href = 'https://accounts.google.com/o/oauth2/v2/auth'
+    + '?client_id=' + encodeURIComponent(CLIENT_ID)
+    + '&response_type=token'
+    + '&scope=' + encodeURIComponent(scope)
+    + '&redirect_uri=' + encodeURIComponent(REDIRECT_URI)
+    + '&include_granted_scopes=true';
+}
+function parseHash(){ // kembali dari redirect Google → #access_token=...
+  if (!location.hash.includes('access_token')) return false;
+  const p = new URLSearchParams(location.hash.slice(1));
+  if (p.get('access_token')) {
+    token = p.get('access_token');
+    history.replaceState(null, '', location.pathname + location.search);
+    login.classList.add('hidden');
+    mulai();
+    return true;
+  }
+  const err = p.get('error');
+  if (err) document.getElementById('loginErr').textContent = 'Login gagal [' + err + '] ' + (p.get('error_description') || '');
+  history.replaceState(null, '', location.pathname + location.search);
+  return false;
+}
 
 const API = 'https://sheets.googleapis.com/v4/spreadsheets/' + SPREADSHEET_ID;
 async function api(path, opts = {}){
@@ -270,6 +298,8 @@ function boot(){
     login.classList.remove('hidden');
     return;
   }
+  if (parseHash()) return;       // kembali dari redirect Google
+  login.classList.remove('hidden'); // default: layar login, popup diinisiasi saat tombol ditekan
   initAuth();
 }
 </script>
